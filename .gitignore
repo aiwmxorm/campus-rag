@@ -5,3 +5,4 @@ frontend/node_modules/
 backend/uploads/
 backend/.env
 frontend/node_modules/.vite/
+backend/chroma_data/
