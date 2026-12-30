@@ -27,7 +27,6 @@ BIZ_WORDS = [
 ]
 
 def keyword_fallback(question: str):
-    """用 SQLAlchemy engine 查库，本地/云端共用 DATABASE_URL"""
     try:
         matched_tags = []
         for kw, tag in KEYWORD_DOC_MAP.items():
@@ -69,49 +68,11 @@ def is_relevant(question: str, chunk: str):
     q_terms = [ch for ch in set(question) if ch not in STOPWORDS and '\u4e00' <= ch <= '\u9fff']
     if not q_terms:
         return False
-
     for w in BIZ_WORDS:
         if w in question and w not in chunk:
             return False
-
     hit = sum(1 for ch in q_terms if ch in chunk)
     return hit >= 2 or (hit / max(len(q_terms), 1)) >= 0.25
-
-def auto_crawl_and_retry(question: str, top_k: int = 8):
-    try:
-        from app.database import SessionLocal
-        from app.routers.crawl import crawl_by_question, CrawlSearchReq
-
-        db = SessionLocal()
-        try:
-            res = crawl_by_question(CrawlSearchReq(question=question, limit=3), db)
-        finally:
-            db.close()
-
-        crawled_count = res.get("crawled", 0)
-        print(f"[auto_crawl] question={question[:20]}... crawled={crawled_count}")
-
-        if crawled_count > 0:
-            results2 = search(question, top_k)
-            docs2 = list(results2["documents"][0]) if results2.get("documents") else []
-            metas2 = list(results2["metadatas"][0]) if results2.get("metadatas") else []
-            dists2 = list(results2["distances"][0]) if results2.get("distances") else []
-
-            items2 = []
-            for d, m, dist in zip(docs2, metas2, dists2):
-                dist = float(dist)
-                if not is_relevant(question, d):
-                    continue
-                hit = sum(1 for w in set(question) if w.strip() and w in d)
-                score = dist - hit * 0.04
-                items2.append((score, dist, d, m))
-
-            items2.sort(key=lambda x: x[0])
-            return [(d, m) for score, dist, d, m in items2 if dist <= 1.0]
-    except Exception as e:
-        print("auto_crawl_and_retry error:", e)
-
-    return []
 
 def answer_question(question: str, top_k=8):
     results = search(question, top_k)
@@ -136,11 +97,8 @@ def answer_question(question: str, top_k=8):
         relevant = [(d, m) for d, m in zip(kw_docs, kw_metas)] + relevant
 
     if not relevant:
-        relevant = auto_crawl_and_retry(question, top_k)
-
-    if not relevant:
         return {
-            "answer": f"知识库和学校官网公开页面中暂未找到与“{question}”相关的内容。建议换一个教务类关键词（如转专业、学位、奖学金、学业分段）提问。",
+            "answer": "知识库中未找到相关内容，请尝试换一个教务类关键词（如转专业、学位、奖学金、学业分段）提问。",
             "citations": [],
             "low_recall": True
         }

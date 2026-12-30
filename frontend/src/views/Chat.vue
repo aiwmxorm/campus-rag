@@ -135,20 +135,6 @@ async function ask() {
   try {
     let res = await axios.post('/api/chat/ask', { question: q, user_id: 2 })
 
-    if (res.data.low_recall) {
-      loadingText.value = '知识库未命中，正在南华大学官网搜索并补充...'
-      scrollBottom()
-      try {
-        const crawlRes = await axios.post('/api/crawl/search', { question: q, limit: 2 })
-        if (crawlRes.data.crawled > 0) {
-          loadingText.value = '已抓取新网页，重新生成回答...'
-          scrollBottom()
-          res = await axios.post('/api/chat/ask', { question: q, user_id: 2 })
-        }
-      } catch (err) {
-        console.log('auto crawl failed', err)
-      }
-    }
 
     messages.value.push({
       role: 'assistant',
