@@ -1,6 +1,7 @@
 import os
-import pymysql
+import pandas as pd
 from openai import OpenAI
+from app.database import engine
 from app.services.vector_store import search
 
 client = OpenAI(
@@ -20,30 +21,23 @@ KEYWORD_DOC_MAP = {
 
 STOPWORDS = set("的了是在和与及或什么怎么如何请问一下南华大学？?，。！!、")
 
-# 业务关键词：问题里出现这些词时，召回片段必须也包含，否则判低召回并自动爬
 BIZ_WORDS = [
     "电话", "联系", "地址", "军训", "新生", "食堂",
     "宿舍", "奖助", "奖学金", "转专业", "学位", "考试"
 ]
 
 def keyword_fallback(question: str):
+    """用 SQLAlchemy engine 查库，本地/云端共用 DATABASE_URL"""
     try:
-        conn = pymysql.connect(
-            host="127.0.0.1", port=3307, user="root",
-            password="root123", database="campus_rag", charset="utf8mb4"
-        )
-        cursor = conn.cursor()
         matched_tags = []
         for kw, tag in KEYWORD_DOC_MAP.items():
             if kw in question:
                 matched_tags.append(tag)
 
         if not matched_tags:
-            cursor.close()
-            conn.close()
             return [], []
 
-        placeholders = ",".join(["%s"] * len(matched_tags))
+        placeholders = ",".join([f"'{t}'" for t in matched_tags])
         sql = f"""
             SELECT c.content, c.page_no, d.filename
             FROM document_chunks c
@@ -52,20 +46,20 @@ def keyword_fallback(question: str):
             ORDER BY c.id ASC
             LIMIT 5
         """
-        cursor.execute(sql, matched_tags)
-        rows = cursor.fetchall()
-        cursor.close()
-        conn.close()
+        df = pd.read_sql(sql, engine)
+        if df.empty:
+            return [], []
 
-        docs, metas = [], []
-        for content, page_no, filename in rows:
-            docs.append(content)
-            metas.append({
-                "filename": filename,
-                "page": int(page_no),
+        docs = df["content"].tolist()
+        metas = [
+            {
+                "filename": row["filename"],
+                "page": int(row["page_no"]),
                 "doc_id": 0,
                 "chunk_index": 0,
-            })
+            }
+            for _, row in df.iterrows()
+        ]
         return docs, metas
     except Exception as e:
         print("keyword_fallback error:", e)
@@ -76,7 +70,6 @@ def is_relevant(question: str, chunk: str):
     if not q_terms:
         return False
 
-    # 业务词强校验：问题含“电话/军训/食堂...”但片段完全不含该词 -> 不相关
     for w in BIZ_WORDS:
         if w in question and w not in chunk:
             return False
@@ -85,7 +78,6 @@ def is_relevant(question: str, chunk: str):
     return hit >= 2 or (hit / max(len(q_terms), 1)) >= 0.25
 
 def auto_crawl_and_retry(question: str, top_k: int = 8):
-    """低召回时自动去南华大学官网搜索并爬取，再重新检索"""
     try:
         from app.database import SessionLocal
         from app.routers.crawl import crawl_by_question, CrawlSearchReq
@@ -122,7 +114,6 @@ def auto_crawl_and_retry(question: str, top_k: int = 8):
     return []
 
 def answer_question(question: str, top_k=8):
-    # 1. 向量检索
     results = search(question, top_k)
     docs = list(results["documents"][0]) if results.get("documents") else []
     metas = list(results["metadatas"][0]) if results.get("metadatas") else []
@@ -140,16 +131,13 @@ def answer_question(question: str, top_k=8):
     items.sort(key=lambda x: x[0])
     relevant = [(d, m) for score, dist, d, m in items if dist <= DISTANCE_THRESHOLD]
 
-    # 2. 关键词兜底（保证指定领域必命中）
     kw_docs, kw_metas = keyword_fallback(question)
     if kw_docs:
         relevant = [(d, m) for d, m in zip(kw_docs, kw_metas)] + relevant
 
-    # 3. 仍然没有召回 -> 自动去官网爬取并重试
     if not relevant:
         relevant = auto_crawl_and_retry(question, top_k)
 
-    # 4. 最终低召回
     if not relevant:
         return {
             "answer": f"知识库和学校官网公开页面中暂未找到与“{question}”相关的内容。建议换一个教务类关键词（如转专业、学位、奖学金、学业分段）提问。",
@@ -157,7 +145,6 @@ def answer_question(question: str, top_k=8):
             "low_recall": True
         }
 
-    # 5. 去重
     seen = set()
     clean_rel = []
     for d, m in relevant:

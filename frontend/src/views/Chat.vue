@@ -155,10 +155,10 @@ async function ask() {
       content: res.data.answer,
       citations: res.data.citations
     })
-  } catch (e) {
+    } catch (e) {
     messages.value.push({
       role: 'assistant',
-      content: '请求失败，请确认后端 8000 端口已启动。',
+      content: '请求失败：' + (e.response?.data?.detail || e.message || '未知错误'),
       citations: []
     })
   } finally {
