@@ -9,7 +9,7 @@ DATABASE_URL = os.getenv(
 
 connect_args = {}
 if "rlwy.net" in DATABASE_URL:
-    connect_args = {"ssl": {"ssl_mode": "DISABLED"}, "allow_public_key_retrieval": True}
+    connect_args = {"ssl_disabled": True}
 
 engine = create_engine(DATABASE_URL, pool_pre_ping=True, connect_args=connect_args)
 SessionLocal = sessionmaker(bind=engine, autoflush=False)
